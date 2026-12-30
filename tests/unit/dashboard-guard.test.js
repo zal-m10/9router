@@ -277,6 +277,43 @@ describe("dashboard guard local-only access", () => {
     expect(response.status).toBe(403);
   });
 
+  // Behind a reverse proxy that sends no forwarding headers, a remote
+  // request arrives over a loopback socket and looks local. With
+  // requireLogin=false that must still not be enough to clear the
+  // dashboard password.
+  it("rejects reset-password on loopback when requireLogin=false and no JWT", async () => {
+    mocks.getSettings.mockResolvedValue({ requireLogin: false });
+
+    const response = await proxy(localRequest("/api/auth/reset-password", {
+      host: "localhost:20128",
+      origin: "http://localhost:20128",
+    }));
+
+    expect(response.status).toBe(403);
+    expect(response.body.error).toBe("Local only: CLI token required");
+  });
+
+  it("allows reset-password on loopback with a valid JWT", async () => {
+    mocks.getSettings.mockResolvedValue({ requireLogin: false });
+    mocks.verifyDashboardAuthToken.mockResolvedValue(true);
+
+    const response = await proxy(localRequest("/api/auth/reset-password", {
+      host: "localhost:20128",
+      origin: "http://localhost:20128",
+    }));
+
+    expect(response).toBe(mocks.nextResponse);
+  });
+
+  it("allows reset-password with valid CLI token", async () => {
+    const response = await proxy(request("/api/auth/reset-password", {
+      host: "router.example.com",
+      "x-9r-cli-token": "cli-token",
+    }));
+
+    expect(response).toBe(mocks.nextResponse);
+  });
+
   it("allows local-only route with valid CLI token", async () => {
     const response = await proxy(request("/api/mcp/filesystem/sse", {
       host: "router.example.com",

@@ -164,8 +164,21 @@ async function canAccessPublicLlmApi(request) {
   return await hasValidApiKey(request);
 }
 
-async function canAccessLocalOnlyRoute(request) {
+// Credential-changing local-only routes must never rely on requireLogin=false
+// counting as authentication: behind a reverse proxy that does not send
+// forwarding headers, a remote request arrives over a loopback socket and is
+// indistinguishable from a local browser, so "login disabled" would let any
+// remote caller clear the dashboard password. Require a real credential —
+// the CLI token, or a local request carrying a valid dashboard JWT.
+const CREDENTIAL_LOCAL_ONLY_PATHS = [
+  "/api/auth/reset-password",
+];
+
+async function canAccessLocalOnlyRoute(request, pathname) {
   if (await hasValidCliToken(request)) return true;
+  if (CREDENTIAL_LOCAL_ONLY_PATHS.some((p) => pathname.startsWith(p))) {
+    return isLocalRequest(request) && await hasValidToken(request);
+  }
   // Browser on host: loopback Host + Origin (blocks tunnel/CSRF) + auth (JWT or requireLogin=false)
   if (isLocalRequest(request) && await isAuthenticated(request)) return true;
   return false;
@@ -213,7 +226,7 @@ export async function proxy(request) {
 
   // Local-only gate for spawn-capable / host-secret routes.
   if (LOCAL_ONLY_PATHS.some((p) => pathname.startsWith(p))) {
-    if (!(await canAccessLocalOnlyRoute(request))) {
+    if (!(await canAccessLocalOnlyRoute(request, pathname))) {
       return NextResponse.json({ error: "Local only: CLI token required" }, { status: 403 });
     }
   }
